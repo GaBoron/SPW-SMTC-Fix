@@ -9,8 +9,9 @@ import java.util.logging.Logger;
 
 public final class SmtcFixPlugin extends SpwPlugin {
     private static final Logger LOG = Logger.getLogger("SPW SMTC Fix");
-    private RegistrationLifetime lifetime;
+    private volatile RegistrationLifetime lifetime;
     private PluginStateSubscription stateSubscription;
+    private RestartNotifications restartNotifications;
 
     public SmtcFixPlugin(PluginContext context) { super(context); }
 
@@ -24,12 +25,20 @@ public final class SmtcFixPlugin extends SpwPlugin {
         try {
             var host = HostApplication.current();
             var manager = PluginStateSubscription.managerFor(this);
-            lifetime = new RegistrationLifetime(ShellIdentityRegistration.install(host));
+            var registration = ShellIdentityRegistration.install(host);
+            lifetime = new RegistrationLifetime(registration);
             if (stateSubscription != null) stateSubscription.close();
             stateSubscription = new PluginStateSubscription(manager, getPluginContext().getPluginId(), this::revoke);
-            LOG.info("已补全 SMTC 应用身份：" + host.appId()
-                    + "。若系统仍显示旧信息，请完整退出并重新启动椒盐。");
+            restartNotifications = new RestartNotifications(new SteamApplicationRestart(registration.stateDirectory(), host.executable()),
+                    () -> lifetime != null && !lifetime.isReleased());
+            String processKey = ProcessHandle.current().pid() + ":" + ProcessHandle.current().info().startInstant().orElseThrow();
+            var action = new RestartPolicy(registration.stateDirectory()).afterCheck(registration.changedThisRun(), processKey);
+            restartNotifications.handle(action);
+            LOG.info(action == RestartPolicy.Action.AUTOMATIC ? "首次身份修复完成，准备通过 Steam 自动重启一次。"
+                    : registration.changedThisRun() ? "身份修复完成，将提示用户重启椒盐。" : "身份校验通过，复用现有修复。");
         } catch (Exception | LinkageError error) {
+            if (restartNotifications != null) restartNotifications.close();
+            restartNotifications = null;
             if (lifetime != null) {
                 try { lifetime.revoke(); } catch (Exception rollback) { error.addSuppressed(rollback); }
                 lifetime = null;
@@ -41,12 +50,16 @@ public final class SmtcFixPlugin extends SpwPlugin {
     }
 
     @Override public synchronized void stop() {
+        if (restartNotifications != null) restartNotifications.close();
+        restartNotifications = null;
         if (lifetime == null) return;
         try { lifetime.close(); }
-        catch (Exception error) { LOG.log(Level.WARNING, "撤回身份修复未完成，下次启用时将重试恢复。", error); }
+        catch (Exception error) { LOG.log(Level.WARNING, "释放 SMTC 运行资源未完成，持久修复保持不变。", error); }
     }
 
     private synchronized void revoke() {
+        if (restartNotifications != null) restartNotifications.close();
+        restartNotifications = null;
         try {
             if (lifetime != null) lifetime.revoke();
             else if (getPluginContext().getSpwChannel() == Channel.Steam
