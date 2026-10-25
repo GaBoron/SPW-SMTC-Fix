@@ -12,16 +12,25 @@ public final class SmtcFixPlugin extends SpwPlugin {
     private volatile RegistrationLifetime lifetime;
     private PluginStateSubscription stateSubscription;
     private RestartNotifications restartNotifications;
+    private final boolean cleanupPrepared;
 
-    public SmtcFixPlugin(PluginContext context) { super(context); }
+    public SmtcFixPlugin(PluginContext context) {
+        super(context);
+        cleanupPrepared = isSupported() && CleanupClassPreloader.prepare(getClass().getClassLoader());
+    }
+
+    private boolean isSupported() {
+        return getPluginContext().getSpwChannel() == Channel.Steam
+                && System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
+    }
 
     @Override public synchronized void start() {
         if (lifetime != null && !lifetime.isReleased()) return;
-        if (getPluginContext().getSpwChannel() != Channel.Steam
-                || !System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) {
+        if (!isSupported()) {
             LOG.info("仅适用于 Windows 上的 Steam 版，当前环境无需修复。");
             return;
         }
+        if (!cleanupPrepared) return;
         try {
             var host = HostApplication.current();
             var manager = PluginStateSubscription.managerFor(this);
@@ -37,42 +46,47 @@ public final class SmtcFixPlugin extends SpwPlugin {
             LOG.info(action == RestartPolicy.Action.AUTOMATIC ? "首次身份修复完成，准备通过 Steam 自动重启一次。"
                     : registration.changedThisRun() ? "身份修复完成，将提示用户重启椒盐。" : "身份校验通过，复用现有修复。");
         } catch (Exception | LinkageError error) {
-            if (restartNotifications != null) restartNotifications.close();
+            if (restartNotifications != null) runCleanup("关闭重启提示", restartNotifications::close);
             restartNotifications = null;
             if (lifetime != null) {
-                try { lifetime.revoke(); } catch (Exception rollback) { error.addSuppressed(rollback); }
+                try { lifetime.revoke(); } catch (Exception | LinkageError rollback) { if (rollback != error) error.addSuppressed(rollback); }
                 lifetime = null;
             }
-            if (stateSubscription != null) stateSubscription.close();
+            if (stateSubscription != null) runCleanup("取消插件状态监听", stateSubscription::close);
             stateSubscription = null;
             LOG.log(Level.WARNING, "SMTC 身份修复未完成，原有播放控制继续由椒盐处理。", error);
         }
     }
 
     @Override public synchronized void stop() {
-        if (restartNotifications != null) restartNotifications.close();
+        if (!cleanupPrepared) return;
+        if (restartNotifications != null) runCleanup("关闭重启提示", restartNotifications::close);
         restartNotifications = null;
         if (lifetime == null) return;
-        try { lifetime.close(); }
-        catch (Exception error) { LOG.log(Level.WARNING, "释放 SMTC 运行资源未完成，持久修复保持不变。", error); }
+        runCleanup("释放 SMTC 运行资源，保留持久修复", lifetime::close);
     }
 
     private synchronized void revoke() {
-        if (restartNotifications != null) restartNotifications.close();
-        restartNotifications = null;
-        try {
+        if (!cleanupPrepared) return;
+        stop();
+        runCleanup("撤回 SMTC 身份修复，保留失败时的恢复记录", () -> {
             if (lifetime != null) lifetime.revoke();
-            else if (getPluginContext().getSpwChannel() == Channel.Steam
-                    && System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) {
-                ShellIdentityRegistration.revokePersisted();
-            }
-        } catch (Exception error) { LOG.log(Level.WARNING, "撤回 SMTC 身份修复未完成，已保留自动恢复记录。", error); }
-        finally {
-            if (stateSubscription != null) stateSubscription.close();
-            stateSubscription = null;
-            lifetime = null;
-        }
+            else ShellIdentityRegistration.revokePersisted();
+        });
+        if (stateSubscription != null) runCleanup("取消插件状态监听", stateSubscription::close);
+        stateSubscription = null;
+        lifetime = null;
     }
 
-    @Override public void delete() { revoke(); }
+    private static void runCleanup(String action, CleanupAction cleanup) {
+        try { cleanup.run(); }
+        catch (Exception | LinkageError error) { LOG.log(Level.WARNING, action + "未完成。", error); }
+    }
+
+    @FunctionalInterface interface CleanupAction { void run() throws Exception; }
+
+    @Override public void delete() {
+        try { revoke(); }
+        catch (Exception | LinkageError error) { LOG.log(Level.WARNING, "删除清理未完成，已保留恢复记录。", error); }
+    }
 }

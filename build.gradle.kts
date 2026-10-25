@@ -20,6 +20,26 @@ dependencies {
     compileOnly("net.java.dev.jna:jna-platform:5.18.1")
 }
 
+// PF4J invokes Plugin.delete() after closing the plugin loader. Keep every local
+// cleanup dependency available even when the plugin was never started.
+val cleanupIndexDirectory = layout.buildDirectory.dir("generated/cleanup-index")
+val cleanupClassIndex = tasks.register("cleanupClassIndex") {
+    dependsOn(tasks.compileJava)
+    val compiled = layout.buildDirectory.dir("classes/java/main")
+    inputs.files(fileTree(compiled) { include("io/github/gaboron/spwsmtcfix/**/*.class") })
+    val index = cleanupIndexDirectory.map { it.file("unload-cleanup-classes.txt") }
+    outputs.file(index)
+    doLast {
+        val root = compiled.get().asFile
+        val classes = fileTree(root) { include("io/github/gaboron/spwsmtcfix/**/*.class") }
+            .files.map { it.relativeTo(root).invariantSeparatorsPath.removeSuffix(".class").replace('/', '.') }.sorted()
+        check(classes.isNotEmpty())
+        index.get().asFile.apply { parentFile.mkdirs(); writeText(classes.joinToString("\n", postfix = "\n"), Charsets.UTF_8) }
+    }
+}
+sourceSets.main { resources.srcDir(cleanupIndexDirectory) }
+tasks.processResources { dependsOn(cleanupClassIndex) }
+
 tasks.jar {
     manifest.attributes(mapOf(
         "Plugin-Id" to "spw-smtc-fix",
@@ -44,6 +64,10 @@ tasks.register<Zip>("plugin") {
             val names = zip.entries().asSequence().map { it.name }.toList()
             check(names.contains("classes/META-INF/MANIFEST.MF"))
             check(names.contains("classes/io/github/gaboron/spwsmtcfix/SmtcFixPlugin.class"))
+            val indexed = zip.getInputStream(zip.getEntry("classes/unload-cleanup-classes.txt")).bufferedReader().use { it.readLines().filter(String::isNotBlank).toSet() }
+            val actual = names.filter { it.startsWith("classes/io/github/gaboron/spwsmtcfix/") && it.endsWith(".class") }
+                .map { it.removePrefix("classes/").removeSuffix(".class").replace('/', '.') }.toSet()
+            check(indexed == actual) { "Unload cleanup index does not match packaged classes" }
             check(names.none { it.startsWith("lib/") || it.endsWith(".dll") || it.endsWith(".exe") })
         }
     }

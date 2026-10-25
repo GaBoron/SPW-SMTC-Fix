@@ -20,6 +20,8 @@
 
 适配依据为 Steam 版 1.19.2、Workshop API dev23。仅在 Windows 的 Steam 渠道启用；微软商店版保持其原有包身份。
 
+如果旧版在删除时出现 `NoClassDefFoundError: …ShellIdentityRegistration`，请先**完全退出椒盐**，再将 `%APPDATA%\Salt Player for Windows\workshop\plugins` 中的 `spw-smtc-fix-0.1.0` 文件夹及同名 `.spmod` 文件移出该目录，留作备份。重新启动椒盐后导入修订包。旧版已加载的代码无法热替换，请勿在退出前反复尝试删除。**保留 `%LOCALAPPDATA%\spw-smtc-fix`，其中包含恢复记录和原入口备份。**
+
 ## 修复方式与撤回
 
 Steam 版的未打包媒体会话可能使用 `Salt Player for Windows.exe` 作为应用 ID，而开始菜单中的 Steam 链接使用 `steam://rungameid/3009140`，两者不能直接匹配。插件读取宿主显式应用 ID；没有显式 ID 时使用宿主可执行文件名，为这个 ID 补全：
