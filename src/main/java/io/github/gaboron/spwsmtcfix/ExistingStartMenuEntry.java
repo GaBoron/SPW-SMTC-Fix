@@ -39,15 +39,7 @@ final class ExistingStartMenuEntry {
 
     private static boolean matches(Path file, HostApplication host) throws IOException {
         String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
-        if (name.endsWith(".url")) {
-            if (Files.size(file) > 65536) return false;
-            byte[] data = Files.readAllBytes(file);
-            var encoding = data.length >= 2 && data[0] == (byte) 0xff && data[1] == (byte) 0xfe
-                    ? StandardCharsets.UTF_16LE : StandardCharsets.UTF_8;
-            return new String(data, encoding).lines().map(String::strip)
-                    .filter(line -> line.regionMatches(true, 0, "URL=", 0, 4))
-                    .anyMatch(line -> isSteamUrl(line.substring(4).strip()));
-        }
+        if (name.endsWith(".url")) return isSteamUrlFile(file);
         if (!name.endsWith(".lnk")) return false;
         try (var link = new WindowsShellLink()) {
             var destination = link.readDestination(file);
@@ -60,6 +52,16 @@ final class ExistingStartMenuEntry {
             return targetPath.getFileName().toString().equalsIgnoreCase("steam.exe")
                     && STEAM_ARGUMENT.matcher(destination.arguments()).find();
         }
+    }
+
+    static boolean isSteamUrlFile(Path file) throws IOException {
+        if (Files.size(file) > 65536) return false;
+        byte[] data = Files.readAllBytes(file);
+        var encoding = data.length >= 2 && data[0] == (byte) 0xff && data[1] == (byte) 0xfe
+                ? StandardCharsets.UTF_16LE : StandardCharsets.UTF_8;
+        return new String(data, encoding).lines().map(String::strip)
+                .filter(line -> line.regionMatches(true, 0, "URL=", 0, 4))
+                .anyMatch(line -> isSteamUrl(line.substring(4).strip()));
     }
 
     private static boolean isSteamUrl(String value) {

@@ -10,6 +10,7 @@ import com.sun.jna.platform.win32.Guid;
 import com.sun.jna.platform.win32.Ole32;
 import com.sun.jna.platform.win32.WinDef.DWORD;
 import com.sun.jna.ptr.PointerByReference;
+import com.sun.jna.ptr.IntByReference;
 import java.nio.file.Path;
 
 /** Small, Unicode-only bindings to the documented ShellLink/PropertyStore COM interfaces. */
@@ -103,6 +104,15 @@ final class WindowsShellLink implements AutoCloseable {
     }
 
     record Destination(String target, String arguments) {}
+
+    boolean hasIcon(Path source, Path icon) {
+        try (var persist = link.query(IID_PERSIST)) { persist.call(5, new WString(source.toString()), 0); }
+        char[] path = new char[32768];
+        var index = new IntByReference();
+        link.call(16, path, path.length, index);
+        String value = Native.toString(path);
+        return !value.isBlank() && index.getValue() == 0 && Path.of(value).toAbsolutePath().normalize().equals(icon.toAbsolutePath().normalize());
+    }
 
     @Override public void close() {
         try { link.close(); }

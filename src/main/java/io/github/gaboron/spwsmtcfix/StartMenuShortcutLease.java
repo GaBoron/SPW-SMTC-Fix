@@ -3,8 +3,6 @@ package io.github.gaboron.spwsmtcfix;
 import com.sun.jna.Native;
 import com.sun.jna.Pointer;
 import com.sun.jna.WString;
-import com.sun.jna.platform.win32.Advapi32Util;
-import com.sun.jna.platform.win32.WinReg;
 import com.sun.jna.win32.StdCallLibrary;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
@@ -64,9 +62,12 @@ final class StartMenuShortcutLease {
                 Files.write(prepared, before);
                 shell.bindExisting(prepared, host);
             } else if (mode.equals("converted")) {
-                shell.writeSteam(prepared, host, steamExecutable());
+                shell.writeSteam(prepared, host, SteamLauncher.executable());
             } else shell.write(prepared, host);
             if (!host.appId().equals(shell.readAppId(prepared))) throw new IOException("快捷方式身份绑定校验失败");
+            var destination = shell.readDestination(prepared);
+            state.setProperty("menu.target", destination.target());
+            state.setProperty("menu.arguments", destination.arguments());
         }
         state.setProperty("menu.mode", mode);
         state.setProperty("menu.path", target.toString());
@@ -116,7 +117,14 @@ final class StartMenuShortcutLease {
         if (mode.equals("converted")) {
             Path original = checkedPath(state.getProperty("menu.original.path"));
             if (Files.exists(original, LinkOption.NOFOLLOW_LINKS)) {
-                if (!matches(original, decode(state, "menu.before"))) throw new IOException("保留已有 URL 入口：" + original);
+                if (!matches(original, decode(state, "menu.before")) && !ExistingStartMenuEntry.isSteamUrlFile(original)) {
+                    throw new IOException("保留已有 URL 入口：" + original);
+                }
+                if (Files.exists(urlBackup)) {
+                    if (!matches(urlBackup, decode(state, "menu.before"))) throw new IOException("保留已改变的原入口备份：" + urlBackup);
+                    // A valid Steam URL was recreated externally; keep it and retire our obsolete backup.
+                    OwnedTemporaryFiles.delete(urlBackup, stateDirectory);
+                }
             } else if (Files.exists(urlBackup)) {
                 if (!matches(urlBackup, decode(state, "menu.before"))) throw new IOException("原入口备份已改变：" + urlBackup);
                 Files.move(urlBackup, original, StandardCopyOption.ATOMIC_MOVE);
@@ -178,25 +186,43 @@ final class StartMenuShortcutLease {
     boolean isApplied(Properties state, HostApplication host) throws IOException {
         if (!host.appId().equals(state.getProperty("appId")) || !state.containsKey("menu.mode")) return false;
         Path target = checkedPath(state.getProperty("menu.path"));
-        if (!matches(target, decode(state, "menu.after"))) return false;
+        if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) return false;
         if (state.getProperty("menu.mode").equals("converted")) {
             Path original = checkedPath(state.getProperty("menu.original.path"));
             if (Files.exists(original) || !matches(urlBackup, decode(state, "menu.before"))) return false;
         }
-        try (var shell = new WindowsShellLink()) { return shell.readAppId(target).equals(host.appId()); }
+        try (var shell = new WindowsShellLink()) {
+            return shell.readAppId(target).equals(host.appId()) && shell.hasIcon(target, host.icon())
+                    && (state.containsKey("menu.target") ? sameLauncher(state, shell.readDestination(target))
+                    : matches(target, decode(state, "menu.after")));
+        } catch (RuntimeException error) { return false; }
     }
 
-    private static Path steamExecutable() throws IOException {
-        String key = "Software\\Valve\\Steam";
-        if (Advapi32Util.registryValueExists(WinReg.HKEY_CURRENT_USER, key, "SteamExe")) {
-            Path steam = Path.of(Advapi32Util.registryGetStringValue(WinReg.HKEY_CURRENT_USER, key, "SteamExe"));
-            if (Files.isRegularFile(steam)) return steam;
+    boolean repairKnownDamage(Properties state, HostApplication host) throws IOException {
+        if (!state.containsKey("menu.mode")) return false;
+        Path target = checkedPath(state.getProperty("menu.path"));
+        if (state.getProperty("menu.mode").equals("converted")
+                && Files.exists(checkedPath(state.getProperty("menu.original.path")))) return false;
+        if (isApplied(state, host)) return false;
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) || Files.size(target) > 2097152) return false;
+            try (var shell = new WindowsShellLink()) {
+                var destination = shell.readDestination(target);
+                if (!destination.target().isBlank() && !sameLauncher(state, destination)) return false;
+            } catch (RuntimeException damaged) { /* An unreadable plugin-managed link can be restored from its saved image. */ }
+            Files.write(stateDirectory.resolve("damaged-shortcut.lnk"), Files.readAllBytes(target));
         }
-        if (Advapi32Util.registryValueExists(WinReg.HKEY_CURRENT_USER, key, "SteamPath")) {
-            Path steam = Path.of(Advapi32Util.registryGetStringValue(WinReg.HKEY_CURRENT_USER, key, "SteamPath")).resolve("steam.exe");
-            if (Files.isRegularFile(steam)) return steam;
-        }
-        throw new IOException("无法找到 Steam.exe，保留原 Steam 入口");
+        Files.createDirectories(target.getParent());
+        writeAtomically(target, decode(state, "menu.after"), Files.exists(target));
+        changed(target, 0x2000);
+        return true;
+    }
+
+    private static boolean sameLauncher(Properties state, WindowsShellLink.Destination destination) {
+        String expected = state.getProperty("menu.target");
+        return expected != null && (!destination.target().isBlank()
+                && Path.of(expected).toAbsolutePath().normalize().equals(Path.of(destination.target()).toAbsolutePath().normalize())
+                && state.getProperty("menu.arguments", "").equals(destination.arguments()));
     }
 
     private static boolean matches(Path file, byte[] expected) throws IOException {

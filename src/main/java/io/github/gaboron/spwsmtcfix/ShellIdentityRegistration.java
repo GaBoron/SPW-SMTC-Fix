@@ -25,6 +25,7 @@ final class ShellIdentityRegistration implements AutoCloseable {
     private final FileChannel channel;
     private final FileLock lock;
     private boolean closed;
+    private boolean changed;
 
     private ShellIdentityRegistration(Path stateDirectory, Path programs, List<Path> menuRoots) throws IOException {
         this.stateDirectory = stateDirectory.toAbsolutePath().normalize();
@@ -69,6 +70,10 @@ final class ShellIdentityRegistration implements AutoCloseable {
                 LOG.info("SMTC 身份修复完整，直接复用现有入口，无需重新创建。");
                 return registration;
             }
+            if (registration.repairApplied(host)) {
+                LOG.info("已自动修复受损的 SMTC 身份关联，原入口备份保持不变。");
+                return registration;
+            }
             if (registration.restore()) LOG.info("已自动恢复上次未完成的 SMTC 修复状态，继续重新绑定应用身份。");
             registration.apply(host);
             return registration;
@@ -95,7 +100,11 @@ final class ShellIdentityRegistration implements AutoCloseable {
         menu.activate(state);
         state.setProperty("phase", "applied");
         save(state);
+        changed = true;
     }
+
+    boolean changedThisRun() { return changed; }
+    Path stateDirectory() { return stateDirectory; }
 
     private boolean canResume(HostApplication host) throws IOException {
         if (!Files.exists(journal)) return false;
@@ -108,6 +117,27 @@ final class ShellIdentityRegistration implements AutoCloseable {
             if (!UserIdentityRegistry.same(registry.read(VALUES[i]), UserIdentityRegistry.Value.text(wanted[i]))) return false;
         }
         return menu.isApplied(state, host);
+    }
+
+    private boolean repairApplied(HostApplication host) throws IOException {
+        if (!Files.exists(journal)) return false;
+        var state = new Properties();
+        try (var input = Files.newInputStream(journal)) { state.load(input); }
+        if (!"applied".equals(state.getProperty("phase")) || !host.appId().equals(state.getProperty("appId"))) return false;
+        String[] wanted = {"Salt Player for Windows", host.icon().toString()};
+        for (int i = 0; i < VALUES.length; i++) {
+            if (!UserIdentityRegistry.same(UserIdentityRegistry.Value.decode(state.getProperty(VALUES[i] + ".after")),
+                    UserIdentityRegistry.Value.text(wanted[i]))) return false;
+        }
+        menu.repairKnownDamage(state, host);
+        if (!menu.isApplied(state, host)) return false;
+        var registry = new UserIdentityRegistry(host.appId());
+        for (int i = 0; i < VALUES.length; i++) {
+            var value = UserIdentityRegistry.Value.text(wanted[i]);
+            if (!UserIdentityRegistry.same(registry.read(VALUES[i]), value)) registry.write(VALUES[i], value);
+        }
+        changed = true;
+        return true;
     }
 
     private boolean restore() throws IOException {
