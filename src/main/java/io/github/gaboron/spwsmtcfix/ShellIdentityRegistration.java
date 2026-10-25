@@ -6,12 +6,9 @@ import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.StandardCopyOption;
-import java.util.Arrays;
-import java.util.Base64;
 import java.util.Properties;
 import java.util.List;
 import java.util.logging.Logger;
@@ -22,17 +19,19 @@ final class ShellIdentityRegistration implements AutoCloseable {
     private static final String[] VALUES = {"DisplayName", "IconUri"};
     private final Path stateDirectory;
     private final Path journal;
+    private final StartMenuShortcutLease menu;
     private final Path programs;
-    private final Path shortcut;
+    private final List<Path> menuRoots;
     private final FileChannel channel;
     private final FileLock lock;
     private boolean closed;
 
-    private ShellIdentityRegistration(Path stateDirectory, Path programs) throws IOException {
+    private ShellIdentityRegistration(Path stateDirectory, Path programs, List<Path> menuRoots) throws IOException {
         this.stateDirectory = stateDirectory.toAbsolutePath().normalize();
         this.programs = programs.toAbsolutePath().normalize();
+        this.menuRoots = List.copyOf(menuRoots);
         this.journal = this.stateDirectory.resolve("identity.properties");
-        this.shortcut = this.programs.resolve("SPW SMTC Fix/Salt Player for Windows.lnk");
+        this.menu = new StartMenuShortcutLease(this.stateDirectory, programs.toAbsolutePath().normalize(), menuRoots);
         Files.createDirectories(this.stateDirectory);
         channel = FileChannel.open(this.stateDirectory.resolve("identity.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
         FileLock acquired;
@@ -50,47 +49,41 @@ final class ShellIdentityRegistration implements AutoCloseable {
         return install(host, local.resolve("spw-smtc-fix"), programs, List.of(programs, common));
     }
 
+    static void revokePersisted() throws IOException {
+        Path local = Path.of(Shell32Util.getKnownFolderPath(KnownFolders.FOLDERID_LocalAppData)).resolve("spw-smtc-fix");
+        if (!Files.exists(local.resolve("identity.properties"))) return;
+        Path programs = Path.of(Shell32Util.getKnownFolderPath(KnownFolders.FOLDERID_Programs));
+        Path common = Path.of(Shell32Util.getKnownFolderPath(KnownFolders.FOLDERID_CommonPrograms));
+        try (var recovery = new ShellIdentityRegistration(local, programs, List.of(programs, common))) { recovery.restore(); }
+    }
+
     // Explicit paths allow verification outside the user's Start menu.
     static ShellIdentityRegistration install(HostApplication host, Path state, Path programs) throws IOException {
         return install(host, state, programs, List.of(programs));
     }
 
     static ShellIdentityRegistration install(HostApplication host, Path state, Path programs, List<Path> menuRoots) throws IOException {
-        var registration = new ShellIdentityRegistration(state, programs);
+        var registration = new ShellIdentityRegistration(state, programs, menuRoots);
         try {
-            registration.restore();
-            registration.apply(host, menuRoots);
+            if (registration.canResume(host)) {
+                LOG.info("SMTC 身份修复完整，直接复用现有入口，无需重新创建。");
+                return registration;
+            }
+            if (registration.restore()) LOG.info("已自动恢复上次未完成的 SMTC 修复状态，继续重新绑定应用身份。");
+            registration.apply(host);
             return registration;
         } catch (IOException | RuntimeException | Error error) {
-            try { registration.close(); } catch (Exception rollback) { error.addSuppressed(rollback); }
+            try { registration.revoke(); } catch (Exception rollback) { error.addSuppressed(rollback); }
             throw error;
         }
     }
 
-    private void apply(HostApplication host, List<Path> menuRoots) throws IOException {
-        var existing = ExistingStartMenuEntry.find(host, menuRoots, shortcut);
-        boolean createShortcut = existing.isEmpty();
-        if (createShortcut && Files.exists(shortcut, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IOException("保留已存在的快捷方式，未覆盖：" + shortcut);
-        }
-        boolean directoryCreated = createShortcut && !Files.exists(shortcut.getParent(), LinkOption.NOFOLLOW_LINKS);
-        if (createShortcut && Files.isSymbolicLink(shortcut.getParent())) throw new IOException("快捷方式目录不能是符号链接");
-        Path pending = stateDirectory.resolve("identity.lnk");
-        byte[] linkBytes = null;
-        if (createShortcut) {
-            try (var shell = new WindowsShellLink()) {
-                shell.write(pending, host);
-                if (!host.appId().equals(shell.readAppId(pending))) throw new IOException("快捷方式应用 ID 校验失败");
-            }
-            linkBytes = Files.readAllBytes(pending);
-        }
+    private void apply(HostApplication host) throws IOException {
         var registry = new UserIdentityRegistry(host.appId());
         var state = new Properties();
         state.setProperty("active", "true");
         state.setProperty("appId", host.appId());
-        state.setProperty("shortcut.created", Boolean.toString(createShortcut));
-        state.setProperty("directory.created", Boolean.toString(directoryCreated));
-        if (createShortcut) state.setProperty("shortcut", Base64.getEncoder().encodeToString(linkBytes));
+        menu.prepare(state, host);
         String[] replacements = {"Salt Player for Windows", host.icon().toString()};
         for (int i = 0; i < VALUES.length; i++) {
             var previous = registry.read(VALUES[i]);
@@ -99,20 +92,29 @@ final class ShellIdentityRegistration implements AutoCloseable {
         }
         save(state); // Journal must reach disk before any externally visible registration changes.
         for (String name : VALUES) registry.write(name, UserIdentityRegistry.Value.decode(state.getProperty(name + ".after")));
-        if (createShortcut) {
-            Files.createDirectories(shortcut.getParent());
-            Files.copy(pending, shortcut); // Deliberately no REPLACE_EXISTING.
-            RecycledFiles.move(pending, stateDirectory);
-        } else {
-            LOG.info("使用已有开始菜单入口，不创建额外图标：" + existing.orElseThrow());
-        }
+        menu.activate(state);
+        state.setProperty("phase", "applied");
+        save(state);
     }
 
-    private void restore() throws IOException {
-        if (!Files.exists(journal)) return;
+    private boolean canResume(HostApplication host) throws IOException {
+        if (!Files.exists(journal)) return false;
         var state = new Properties();
         try (var input = Files.newInputStream(journal)) { state.load(input); }
-        if (!Boolean.parseBoolean(state.getProperty("active"))) return;
+        if (!Boolean.parseBoolean(state.getProperty("active")) || !"applied".equals(state.getProperty("phase"))) return false;
+        var registry = new UserIdentityRegistry(host.appId());
+        String[] wanted = {"Salt Player for Windows", host.icon().toString()};
+        for (int i = 0; i < VALUES.length; i++) {
+            if (!UserIdentityRegistry.same(registry.read(VALUES[i]), UserIdentityRegistry.Value.text(wanted[i]))) return false;
+        }
+        return menu.isApplied(state, host);
+    }
+
+    private boolean restore() throws IOException {
+        if (!Files.exists(journal)) return false;
+        var state = new Properties();
+        try (var input = Files.newInputStream(journal)) { state.load(input); }
+        if (!Boolean.parseBoolean(state.getProperty("active"))) return false;
         var registry = new UserIdentityRegistry(state.getProperty("appId"));
         for (String name : VALUES) {
             var expected = UserIdentityRegistry.Value.decode(state.getProperty(name + ".after"));
@@ -122,26 +124,11 @@ final class ShellIdentityRegistration implements AutoCloseable {
                 LOG.info("保留已由其他程序修改的身份字段：" + name);
             }
         }
-        // Older journals contain shortcut bytes but no explicit ownership flag.
-        boolean createdShortcut = Boolean.parseBoolean(state.getProperty("shortcut.created",
-                Boolean.toString(state.containsKey("shortcut"))));
-        if (createdShortcut && Files.isRegularFile(shortcut, LinkOption.NOFOLLOW_LINKS)) {
-            byte[] expected = Base64.getDecoder().decode(state.getProperty("shortcut"));
-            if (Arrays.equals(expected, Files.readAllBytes(shortcut))) {
-                RecycledFiles.move(shortcut, shortcut.getParent());
-            } else LOG.info("保留已修改的快捷方式：" + shortcut);
-        }
-        if (Boolean.parseBoolean(state.getProperty("directory.created"))
-                && Files.isDirectory(shortcut.getParent(), LinkOption.NOFOLLOW_LINKS)) {
-            boolean empty;
-            try (var children = Files.list(shortcut.getParent())) {
-                empty = children.findAny().isEmpty();
-            }
-            if (empty) RecycledFiles.move(shortcut.getParent(), programs);
-        }
+        menu.restore(state);
         var inactive = new Properties();
         inactive.setProperty("active", "false");
         save(inactive);
+        return true;
     }
 
     private void save(Properties state) throws IOException {
@@ -152,13 +139,18 @@ final class ShellIdentityRegistration implements AutoCloseable {
         Files.move(next, journal, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 
+    synchronized void revoke() throws IOException {
+        if (closed) {
+            try (var recovery = new ShellIdentityRegistration(stateDirectory, programs, menuRoots)) { recovery.restore(); }
+        } else {
+            try { restore(); } finally { close(); }
+        }
+    }
+
     @Override public synchronized void close() throws IOException {
         if (closed) return;
         closed = true;
-        try { restore(); }
-        finally {
-            try { lock.release(); }
-            finally { channel.close(); }
-        }
+        try { lock.release(); }
+        finally { channel.close(); }
     }
 }

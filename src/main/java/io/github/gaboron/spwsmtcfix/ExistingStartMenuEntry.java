@@ -12,7 +12,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
 
-/** Recognize an existing launcher without renaming it or changing any of its properties. */
+/** Recognize an existing launcher before binding its identity, without creating a duplicate entry. */
 final class ExistingStartMenuEntry {
     private static final Logger LOG = Logger.getLogger("SPW SMTC Fix");
     private static final Pattern STEAM_ARGUMENT = Pattern.compile("(?i)(?:^|\\s)-applaunch\\s+3009140(?:\\s|$)");

@@ -37,10 +37,27 @@ final class WindowsShellLink implements AutoCloseable {
     }
 
     void write(Path destination, HostApplication host) {
-        link.call(20, new WString(host.executable().toString())); // IShellLinkW.SetPath
-        link.call(9, new WString(host.executable().getParent().toString()));
-        link.call(11, new WString(""));
+        writeLauncher(destination, host, host.executable(), "");
+    }
+
+    void writeSteam(Path destination, HostApplication host, Path steamExecutable) {
+        writeLauncher(destination, host, steamExecutable, "-applaunch 3009140");
+    }
+
+    private void writeLauncher(Path destination, HostApplication host, Path executable, String arguments) {
+        link.call(20, new WString(executable.toString())); // IShellLinkW.SetPath
+        link.call(9, new WString(executable.getParent().toString()));
+        link.call(11, new WString(arguments));
         link.call(7, new WString("SPW SMTC Fix: Steam media application identity"));
+        bindAndSave(destination, host);
+    }
+
+    void bindExisting(Path source, HostApplication host) {
+        try (var persist = link.query(IID_PERSIST)) { persist.call(5, new WString(source.toString()), 2); } // STGM_READWRITE
+        bindAndSave(source, host);
+    }
+
+    private void bindAndSave(Path destination, HostApplication host) {
         link.call(17, new WString(host.icon().toString()), 0);
         try (var properties = link.query(IID_PROPERTIES)) {
             // VT_LPWSTR PROPVARIANT: union at byte 8; 24 bytes on x64, 16 on x86.

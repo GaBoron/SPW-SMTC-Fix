@@ -38,6 +38,7 @@ tasks.register<Zip>("plugin") {
     destinationDirectory.set(layout.buildDirectory.dir("libs"))
     into("classes") { from(tasks.jar.map { zipTree(it.archiveFile) }) }
     from("README.md", "LICENSE")
+    into("assets") { from("assets/workshop-cover.jpg") }
     doLast {
         ZipFile(archiveFile.get().asFile).use { zip ->
             val names = zip.entries().asSequence().map { it.name }.toList()

@@ -4,14 +4,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-/** One cleanup path shared by plugin stop/delete and a normal JVM shutdown. */
+/** Shutdown releases runtime resources; only disable/delete revokes the persistent repair. */
 final class RegistrationLifetime implements AutoCloseable {
     private static final Logger LOG = Logger.getLogger("SPW SMTC Fix");
-    private final AutoCloseable registration;
+    private final ShellIdentityRegistration registration;
     private final AtomicBoolean closed = new AtomicBoolean();
     private final Thread shutdownHook;
 
-    RegistrationLifetime(AutoCloseable registration) throws Exception {
+    RegistrationLifetime(ShellIdentityRegistration registration) throws Exception {
         this.registration = registration;
         shutdownHook = new Thread(() -> {
             try { close(); }
@@ -20,7 +20,7 @@ final class RegistrationLifetime implements AutoCloseable {
         shutdownHook.setContextClassLoader(ClassLoader.getPlatformClassLoader());
         try { Runtime.getRuntime().addShutdownHook(shutdownHook); }
         catch (RuntimeException error) {
-            try { registration.close(); } catch (Exception rollback) { error.addSuppressed(rollback); }
+            try { registration.revoke(); } catch (Exception rollback) { error.addSuppressed(rollback); }
             throw error;
         }
     }
@@ -30,5 +30,11 @@ final class RegistrationLifetime implements AutoCloseable {
         try { Runtime.getRuntime().removeShutdownHook(shutdownHook); }
         catch (IllegalStateException ignored) { /* Shutdown is already running this same cleanup path. */ }
         finally { registration.close(); }
+    }
+
+    boolean isReleased() { return closed.get(); }
+
+    void revoke() throws Exception {
+        try { close(); } finally { registration.revoke(); }
     }
 }
