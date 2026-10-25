@@ -15,12 +15,12 @@
 ## 安装
 
 1. 在椒盐的“设置 → 创意工坊”中导入 `spw-smtc-fix-0.1.0.spmod` 并启用，不要解压。
-2. 首次启用时，插件完成修复后会自动重启椒盐一次。重新打开后播放一首歌即可。
+2. 首次启用完成修复后，会弹窗提示“立即重启”或“稍后”，由你选择；插件不会自行重启。重启后播放一首歌即可。
 3. 打开 Windows 媒体控制面板，应显示 **Salt Player for Windows** 及椒盐原版应用图标。
 
 适配依据为 Steam 版 1.19.2、Workshop API dev23。仅在 Windows 的 Steam 渠道启用；微软商店版保持其原有包身份。
 
-如果旧版在删除时出现 `NoClassDefFoundError: …ShellIdentityRegistration`，请先**完全退出椒盐**，再将 `%APPDATA%\Salt Player for Windows\workshop\plugins` 中的 `spw-smtc-fix-0.1.0` 文件夹及同名 `.spmod` 文件移出该目录，留作备份。重新启动椒盐后导入修订包。旧版已加载的代码无法热替换，请勿在退出前反复尝试删除。**保留 `%LOCALAPPDATA%\spw-smtc-fix`，其中包含恢复记录和原入口备份。**
+如果旧版禁用、删除失败，或出现 `ConcurrentModificationException` / `NoClassDefFoundError: …ShellIdentityRegistration`，请先**完全退出椒盐**，再将 `%APPDATA%\Salt Player for Windows\workshop\plugins` 中旧的 `spw-smtc-fix-0.1.0` 文件夹及同名 `.spmod` 文件移出该目录，留作备份；重复导入产生的 `-1` 等同插件副本也一并移出。重新启动椒盐后导入修订包，只保留一个副本。旧版已加载的代码无法热替换。**保留 `%LOCALAPPDATA%\spw-smtc-fix`，其中包含恢复记录和原入口备份。**
 
 ## 修复方式与撤回
 
@@ -31,7 +31,7 @@ Steam 版的未打包媒体会话可能使用 `Salt Player for Windows.exe` 作�
 - Steam `.url` 入口不支持写入这个身份属性，启用期间会备份原文件，并在原位置替换为同名、直接指向 Steam 版 SPW 程序的 `.lnk`。已有 Steam 启动器 `.lnk` 也会在备份后调整目标。开始菜单保留一个可见入口，停用后还原原入口。
 - 没有已有入口时，才临时创建 `SPW SMTC Fix/Salt Player for Windows.lnk`。已有入口必须可写，权限不足时保留原文件并报告失败。
 
-不需要管理员权限，不替换安装目录文件，不另建媒体会话，不修改进程应用 ID，也不申请类转换权限。Windows 可能缓存旧的媒体卡片，因此首次启用会自动重启一次；后续启动若检测到失效，插件会先完成修复，再弹窗提示“立即重启”或“稍后”。检查正常时不弹窗、不重启。
+不需要管理员权限，不替换安装目录文件，不另建媒体会话，不修改进程应用 ID，也不申请类转换权限。Windows 可能缓存旧的媒体卡片，因此首次启用及后续启动检测到失效时，插件会先完成修复，再弹窗提示“立即重启”或“稍后”。只有选择“立即重启”才会重启；关闭弹窗与选择“稍后”均保留当前进程。检查正常时不弹窗、不重启。
 
 **正常退出椒盐会保留修复。** 下次启动只检查应用身份、图标及开始菜单入口是否完整；完整时直接复用，不重新创建或替换快捷方式。
 

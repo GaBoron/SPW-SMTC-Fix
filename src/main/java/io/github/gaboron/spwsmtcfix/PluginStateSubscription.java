@@ -6,12 +6,15 @@ import org.pf4j.PluginManager;
 import org.pf4j.PluginState;
 import org.pf4j.PluginStateEvent;
 import org.pf4j.PluginStateListener;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /** Observe the actual disabled state, which is different from SPW's ordinary shutdown stop. */
 final class PluginStateSubscription implements AutoCloseable, PluginStateListener {
+    private static final Logger LOG = Logger.getLogger("SPW SMTC Fix");
     private final PluginManager manager;
     private final String pluginId;
-    private final Runnable disabled;
+    private volatile Runnable disabled;
     private volatile boolean closed;
 
     PluginStateSubscription(PluginManager manager, String pluginId, Runnable disabled) {
@@ -37,13 +40,26 @@ final class PluginStateSubscription implements AutoCloseable, PluginStateListene
         if (closed) return;
         if (!event.getPlugin().getPluginId().equals(pluginId)) return;
         if (event.getPluginState() == PluginState.DISABLED) {
-            try { disabled.run(); } finally { close(); }
+            var action = disabled;
+            try { if (action != null) action.run(); } finally { close(); }
         } else if (event.getPluginState() == PluginState.UNLOADED) close();
     }
 
     @Override public synchronized void close() {
         if (closed) return;
         closed = true;
-        manager.removePluginStateListener(this);
+        disabled = null;
+        // PF4J dispatches under the manager monitor while iterating an ArrayList.
+        // A different thread must acquire that monitor after dispatch returns.
+        var removal = new Thread(() -> {
+            try {
+                synchronized (manager) { manager.removePluginStateListener(this); }
+            } catch (Exception | LinkageError error) {
+                LOG.log(Level.WARNING, "取消插件状态监听未完成。", error);
+            }
+        }, "spw-smtc-fix-listener-release");
+        removal.setDaemon(true);
+        removal.setContextClassLoader(ClassLoader.getPlatformClassLoader());
+        removal.start();
     }
 }

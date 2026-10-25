@@ -40,11 +40,9 @@ public final class SmtcFixPlugin extends SpwPlugin {
             stateSubscription = new PluginStateSubscription(manager, getPluginContext().getPluginId(), this::revoke);
             restartNotifications = new RestartNotifications(new SteamApplicationRestart(registration.stateDirectory(), host.executable()),
                     () -> lifetime != null && !lifetime.isReleased());
-            String processKey = ProcessHandle.current().pid() + ":" + ProcessHandle.current().info().startInstant().orElseThrow();
-            var action = new RestartPolicy(registration.stateDirectory()).afterCheck(registration.changedThisRun(), processKey);
+            var action = RestartPolicy.afterCheck(registration.changedThisRun());
             restartNotifications.handle(action);
-            LOG.info(action == RestartPolicy.Action.AUTOMATIC ? "首次身份修复完成，准备通过 Steam 自动重启一次。"
-                    : registration.changedThisRun() ? "身份修复完成，将提示用户重启椒盐。" : "身份校验通过，复用现有修复。");
+            LOG.info(registration.changedThisRun() ? "身份修复完成，将提示用户重启椒盐。" : "身份校验通过，复用现有修复。");
         } catch (Exception | LinkageError error) {
             if (restartNotifications != null) runCleanup("关闭重启提示", restartNotifications::close);
             restartNotifications = null;
