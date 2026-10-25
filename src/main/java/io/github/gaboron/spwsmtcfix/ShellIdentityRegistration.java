@@ -13,6 +13,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Properties;
+import java.util.List;
 import java.util.logging.Logger;
 
 /** Transactional identity registration; its journal also recovers after an interrupted host process. */
@@ -45,15 +46,20 @@ final class ShellIdentityRegistration implements AutoCloseable {
     static ShellIdentityRegistration install(HostApplication host) throws IOException {
         Path local = Path.of(Shell32Util.getKnownFolderPath(KnownFolders.FOLDERID_LocalAppData));
         Path programs = Path.of(Shell32Util.getKnownFolderPath(KnownFolders.FOLDERID_Programs));
-        return install(host, local.resolve("spw-smtc-fix"), programs);
+        Path common = Path.of(Shell32Util.getKnownFolderPath(KnownFolders.FOLDERID_CommonPrograms));
+        return install(host, local.resolve("spw-smtc-fix"), programs, List.of(programs, common));
     }
 
     // Explicit paths allow verification outside the user's Start menu.
     static ShellIdentityRegistration install(HostApplication host, Path state, Path programs) throws IOException {
+        return install(host, state, programs, List.of(programs));
+    }
+
+    static ShellIdentityRegistration install(HostApplication host, Path state, Path programs, List<Path> menuRoots) throws IOException {
         var registration = new ShellIdentityRegistration(state, programs);
         try {
             registration.restore();
-            registration.apply(host);
+            registration.apply(host, menuRoots);
             return registration;
         } catch (IOException | RuntimeException | Error error) {
             try { registration.close(); } catch (Exception rollback) { error.addSuppressed(rollback); }
@@ -61,24 +67,30 @@ final class ShellIdentityRegistration implements AutoCloseable {
         }
     }
 
-    private void apply(HostApplication host) throws IOException {
-        if (Files.exists(shortcut, LinkOption.NOFOLLOW_LINKS)) {
+    private void apply(HostApplication host, List<Path> menuRoots) throws IOException {
+        var existing = ExistingStartMenuEntry.find(host, menuRoots, shortcut);
+        boolean createShortcut = existing.isEmpty();
+        if (createShortcut && Files.exists(shortcut, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("保留已存在的快捷方式，未覆盖：" + shortcut);
         }
-        boolean directoryCreated = !Files.exists(shortcut.getParent(), LinkOption.NOFOLLOW_LINKS);
-        if (Files.isSymbolicLink(shortcut.getParent())) throw new IOException("快捷方式目录不能是符号链接");
+        boolean directoryCreated = createShortcut && !Files.exists(shortcut.getParent(), LinkOption.NOFOLLOW_LINKS);
+        if (createShortcut && Files.isSymbolicLink(shortcut.getParent())) throw new IOException("快捷方式目录不能是符号链接");
         Path pending = stateDirectory.resolve("identity.lnk");
-        try (var shell = new WindowsShellLink()) {
-            shell.write(pending, host);
-            if (!host.appId().equals(shell.readAppId(pending))) throw new IOException("快捷方式应用 ID 校验失败");
+        byte[] linkBytes = null;
+        if (createShortcut) {
+            try (var shell = new WindowsShellLink()) {
+                shell.write(pending, host);
+                if (!host.appId().equals(shell.readAppId(pending))) throw new IOException("快捷方式应用 ID 校验失败");
+            }
+            linkBytes = Files.readAllBytes(pending);
         }
-        byte[] linkBytes = Files.readAllBytes(pending);
         var registry = new UserIdentityRegistry(host.appId());
         var state = new Properties();
         state.setProperty("active", "true");
         state.setProperty("appId", host.appId());
+        state.setProperty("shortcut.created", Boolean.toString(createShortcut));
         state.setProperty("directory.created", Boolean.toString(directoryCreated));
-        state.setProperty("shortcut", Base64.getEncoder().encodeToString(linkBytes));
+        if (createShortcut) state.setProperty("shortcut", Base64.getEncoder().encodeToString(linkBytes));
         String[] replacements = {"Salt Player for Windows", host.icon().toString()};
         for (int i = 0; i < VALUES.length; i++) {
             var previous = registry.read(VALUES[i]);
@@ -86,10 +98,14 @@ final class ShellIdentityRegistration implements AutoCloseable {
             state.setProperty(VALUES[i] + ".after", UserIdentityRegistry.Value.text(replacements[i]).encode());
         }
         save(state); // Journal must reach disk before any externally visible registration changes.
-        Files.createDirectories(shortcut.getParent());
         for (String name : VALUES) registry.write(name, UserIdentityRegistry.Value.decode(state.getProperty(name + ".after")));
-        Files.copy(pending, shortcut); // Deliberately no REPLACE_EXISTING.
-        RecycledFiles.move(pending, stateDirectory);
+        if (createShortcut) {
+            Files.createDirectories(shortcut.getParent());
+            Files.copy(pending, shortcut); // Deliberately no REPLACE_EXISTING.
+            RecycledFiles.move(pending, stateDirectory);
+        } else {
+            LOG.info("使用已有开始菜单入口，不创建额外图标：" + existing.orElseThrow());
+        }
     }
 
     private void restore() throws IOException {
@@ -106,7 +122,10 @@ final class ShellIdentityRegistration implements AutoCloseable {
                 LOG.info("保留已由其他程序修改的身份字段：" + name);
             }
         }
-        if (Files.isRegularFile(shortcut, LinkOption.NOFOLLOW_LINKS)) {
+        // Older journals contain shortcut bytes but no explicit ownership flag.
+        boolean createdShortcut = Boolean.parseBoolean(state.getProperty("shortcut.created",
+                Boolean.toString(state.containsKey("shortcut"))));
+        if (createdShortcut && Files.isRegularFile(shortcut, LinkOption.NOFOLLOW_LINKS)) {
             byte[] expected = Base64.getDecoder().decode(state.getProperty("shortcut"));
             if (Arrays.equals(expected, Files.readAllBytes(shortcut))) {
                 RecycledFiles.move(shortcut, shortcut.getParent());

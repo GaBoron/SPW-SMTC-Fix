@@ -76,6 +76,17 @@ final class WindowsShellLink implements AutoCloseable {
         }
     }
 
+    Destination readDestination(Path source) {
+        try (var persist = link.query(IID_PERSIST)) { persist.call(5, new WString(source.toString()), 0); }
+        char[] target = new char[32768];
+        char[] arguments = new char[32768];
+        link.call(3, target, target.length, Pointer.NULL, 0); // IShellLinkW.GetPath
+        link.call(10, arguments, arguments.length);
+        return new Destination(Native.toString(target), Native.toString(arguments));
+    }
+
+    record Destination(String target, String arguments) {}
+
     @Override public void close() {
         try { link.close(); }
         finally { if (uninitialize) Ole32.INSTANCE.CoUninitialize(); }
