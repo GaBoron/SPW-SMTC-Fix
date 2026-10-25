@@ -41,10 +41,6 @@ final class WindowsShellLink implements AutoCloseable {
         writeLauncher(destination, host, host.executable(), "");
     }
 
-    void writeSteam(Path destination, HostApplication host, Path steamExecutable) {
-        writeLauncher(destination, host, steamExecutable, "-applaunch 3009140");
-    }
-
     private void writeLauncher(Path destination, HostApplication host, Path executable, String arguments) {
         link.call(20, new WString(executable.toString())); // IShellLinkW.SetPath
         link.call(9, new WString(executable.getParent().toString()));
@@ -56,6 +52,11 @@ final class WindowsShellLink implements AutoCloseable {
     void bindExisting(Path source, HostApplication host) {
         try (var persist = link.query(IID_PERSIST)) { persist.call(5, new WString(source.toString()), 2); } // STGM_READWRITE
         bindAndSave(source, host);
+    }
+
+    void retargetExisting(Path source, HostApplication host) {
+        try (var persist = link.query(IID_PERSIST)) { persist.call(5, new WString(source.toString()), 2); }
+        writeLauncher(source, host, host.executable(), "");
     }
 
     private void bindAndSave(Path destination, HostApplication host) {

@@ -60,9 +60,9 @@ final class StartMenuShortcutLease {
         try (var shell = new WindowsShellLink()) {
             if (mode.equals("bound")) {
                 Files.write(prepared, before);
-                shell.bindExisting(prepared, host);
-            } else if (mode.equals("converted")) {
-                shell.writeSteam(prepared, host, SteamLauncher.executable());
+                var destination = shell.readDestination(prepared);
+                if (isPlayerExecutable(destination, host)) shell.bindExisting(prepared, host);
+                else shell.retargetExisting(prepared, host);
             } else shell.write(prepared, host);
             if (!host.appId().equals(shell.readAppId(prepared))) throw new IOException("快捷方式身份绑定校验失败");
             var destination = shell.readDestination(prepared);
@@ -193,6 +193,7 @@ final class StartMenuShortcutLease {
         }
         try (var shell = new WindowsShellLink()) {
             return shell.readAppId(target).equals(host.appId()) && shell.hasIcon(target, host.icon())
+                    && isPlayerExecutable(shell.readDestination(target), host)
                     && (state.containsKey("menu.target") ? sameLauncher(state, shell.readDestination(target))
                     : matches(target, decode(state, "menu.after")));
         } catch (RuntimeException error) { return false; }
@@ -200,6 +201,9 @@ final class StartMenuShortcutLease {
 
     boolean repairKnownDamage(Properties state, HostApplication host) throws IOException {
         if (!state.containsKey("menu.mode")) return false;
+        String registeredTarget = state.getProperty("menu.target");
+        if (registeredTarget != null && !Path.of(registeredTarget).toAbsolutePath().normalize()
+                .equals(host.executable().toAbsolutePath().normalize())) return false;
         Path target = checkedPath(state.getProperty("menu.path"));
         if (state.getProperty("menu.mode").equals("converted")
                 && Files.exists(checkedPath(state.getProperty("menu.original.path")))) return false;
@@ -223,6 +227,11 @@ final class StartMenuShortcutLease {
         return expected != null && (!destination.target().isBlank()
                 && Path.of(expected).toAbsolutePath().normalize().equals(Path.of(destination.target()).toAbsolutePath().normalize())
                 && state.getProperty("menu.arguments", "").equals(destination.arguments()));
+    }
+
+    private static boolean isPlayerExecutable(WindowsShellLink.Destination destination, HostApplication host) {
+        return !destination.target().isBlank() && Path.of(destination.target()).toAbsolutePath().normalize()
+                .equals(host.executable().toAbsolutePath().normalize());
     }
 
     private static boolean matches(Path file, byte[] expected) throws IOException {
