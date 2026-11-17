@@ -51,6 +51,8 @@ Steam 版的未打包媒体会话可能使用 `Salt Player for Windows.exe` 作�
 .\gradlew.bat build plugin --no-daemon
 ```
 
+可单独运行 `.\gradlew.bat check`，执行 `test/` 中的重启确认、取消和失败处理回归检查；使用模拟对话框及重启接口，不修改注册表、开始菜单或 SPW 进程。Windows 身份修复与真实宿主生命周期仍需相应环境验证。
+
 安装包位于 `build/libs/`。构建仅引用宿主提供的 Workshop API、Kotlin、PF4J 和 JNA；安装包不重复携带运行库或原生 DLL。
 
 实现分为插件入口、宿主身份检测、已有入口检测、Windows 接口、持久注册事务和插件状态监听。禁用状态通过 PF4J 监听，避免把宿主正常退出误判成禁用。

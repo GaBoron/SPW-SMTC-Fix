@@ -4,6 +4,10 @@ plugins { java }
 group = "io.github.gaboron.spwsmtcfix"
 
 java { toolchain { languageVersion.set(JavaLanguageVersion.of(25)) } }
+sourceSets.test {
+    java.setSrcDirs(listOf("test/java"))
+    resources.setSrcDirs(listOf("test/resources"))
+}
 tasks.withType<JavaCompile>().configureEach { options.encoding = "UTF-8" }
 
 repositories {
@@ -18,7 +22,22 @@ dependencies {
     compileOnly("org.jetbrains.kotlin:kotlin-stdlib:2.4.20")
     // Reuse SPW's JNA to avoid native-library locks during plugin updates.
     compileOnly("net.java.dev.jna:jna-platform:5.18.1")
+    testImplementation(files(sourceSets.main.get().compileClasspath))
 }
+
+val confirmationCheck = tasks.register<JavaExec>("confirmationCheck") {
+    group = "verification"
+    description = "Verify confirmation-only restart and cancellation without Windows mutations."
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("io.github.gaboron.spwsmtcfix.RestartConfirmationChecks")
+}
+// The executable checks use assertions directly and do not require a test framework.
+tasks.test {
+    dependsOn(confirmationCheck)
+    enabled = false
+}
+tasks.check { dependsOn(confirmationCheck) }
 
 // PF4J invokes Plugin.delete() after closing the plugin loader. Keep every local
 // cleanup dependency available even when the plugin was never started.
