@@ -1,7 +1,7 @@
 # SPW SMTC Fix
 
 <p align="center">
-  <img src="assets/workshop-cover.jpg" width="220" height="220" alt="SPW SMTC Fix：修复前后应用名称和图标对比">
+  <img src="assets/workshop-cover.jpg" width="640" height="640" alt="SPW SMTC Fix：修复前后应用名称和图标对比">
 </p>
 
 针对 Salt Player for Windows 在 Windows 系统媒体控制（SMTC）中显示“未知应用”、缺失应用图标的问题提供临时修复。歌曲标题、封面、播放状态和媒体按键仍由椒盐自身处理。
