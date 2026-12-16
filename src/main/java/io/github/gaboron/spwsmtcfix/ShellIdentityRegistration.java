@@ -43,11 +43,12 @@ final class ShellIdentityRegistration implements AutoCloseable {
         lock = acquired;
     }
 
-    static ShellIdentityRegistration install(HostApplication host) throws IOException {
+    static ShellIdentityRegistration install(HostApplication host, PhaseTiming timing) throws IOException {
         Path local = Path.of(Shell32Util.getKnownFolderPath(KnownFolders.FOLDERID_LocalAppData));
         Path programs = Path.of(Shell32Util.getKnownFolderPath(KnownFolders.FOLDERID_Programs));
         Path common = Path.of(Shell32Util.getKnownFolderPath(KnownFolders.FOLDERID_CommonPrograms));
-        return install(host, local.resolve("spw-smtc-fix"), programs, List.of(programs, common));
+        timing.mark("folders");
+        return install(host, local.resolve("spw-smtc-fix"), programs, List.of(programs, common), timing);
     }
 
     static void revokePersisted() throws IOException {
@@ -60,22 +61,31 @@ final class ShellIdentityRegistration implements AutoCloseable {
 
     // Explicit paths allow verification outside the user's Start menu.
     static ShellIdentityRegistration install(HostApplication host, Path state, Path programs) throws IOException {
-        return install(host, state, programs, List.of(programs));
+        return install(host, state, programs, List.of(programs), new PhaseTiming());
     }
 
-    static ShellIdentityRegistration install(HostApplication host, Path state, Path programs, List<Path> menuRoots) throws IOException {
+    static ShellIdentityRegistration install(HostApplication host, Path state, Path programs, List<Path> menuRoots,
+                                             PhaseTiming timing) throws IOException {
         var registration = new ShellIdentityRegistration(state, programs, menuRoots);
         try {
-            if (registration.canResume(host)) {
+            timing.mark("lock");
+            var saved = registration.readJournal();
+            boolean resume = registration.canResume(host, saved);
+            timing.mark("resume");
+            if (resume) {
                 LOG.info("SMTC 身份修复完整，直接复用现有入口，无需重新创建。");
                 return registration;
             }
-            if (registration.repairApplied(host)) {
+            boolean repaired = registration.repairApplied(host, saved);
+            timing.mark("repair");
+            if (repaired) {
                 LOG.info("已自动修复受损的 SMTC 身份关联，原入口备份保持不变。");
                 return registration;
             }
-            if (registration.restore()) LOG.info("已自动恢复上次未完成的 SMTC 修复状态，继续重新绑定应用身份。");
+            if (registration.restore(saved)) LOG.info("已自动恢复上次未完成的 SMTC 修复状态，继续重新绑定应用身份。");
+            timing.mark("restore");
             registration.apply(host);
+            timing.mark("apply");
             return registration;
         } catch (IOException | RuntimeException | Error error) {
             try { registration.revoke(); } catch (Exception rollback) { error.addSuppressed(rollback); }
@@ -106,11 +116,34 @@ final class ShellIdentityRegistration implements AutoCloseable {
     boolean changedThisRun() { return changed; }
     Path stateDirectory() { return stateDirectory; }
 
-    private boolean canResume(HostApplication host) throws IOException {
-        if (!Files.exists(journal)) return false;
+    private Properties readJournal() throws IOException {
+        if (Files.notExists(journal)) return null;
         var state = new Properties();
-        try (var input = Files.newInputStream(journal)) { state.load(input); }
-        if (!Boolean.parseBoolean(state.getProperty("active")) || !"applied".equals(state.getProperty("phase"))) return false;
+        try (var input = Files.newInputStream(journal)) {
+            state.load(input);
+            if ("false".equals(state.getProperty("active")) && state.size() == 1) return null;
+            if (!"true".equals(state.getProperty("active"))
+                    || !"applied".equals(state.getProperty("phase", "applied"))) {
+                throw new IOException("Invalid recovery state");
+            }
+            HostApplication.checkedAppId(state.getProperty("appId"));
+            // Missing before values must never be interpreted as permission to remove a value.
+            for (String name : VALUES) {
+                if (!state.containsKey(name + ".before")
+                        || UserIdentityRegistry.Value.decode(state.getProperty(name + ".after")) == null) {
+                    throw new IOException("Incomplete registry backup: " + name);
+                }
+                UserIdentityRegistry.Value.decode(state.getProperty(name + ".before"));
+            }
+            menu.validateBackup(state);
+            return state;
+        } catch (IllegalArgumentException | IndexOutOfBoundsException | NullPointerException malformed) {
+            throw new IOException("Invalid recovery journal", malformed);
+        }
+    }
+
+    private boolean canResume(HostApplication host, Properties state) throws IOException {
+        if (state == null || !"applied".equals(state.getProperty("phase"))) return false;
         var registry = new UserIdentityRegistry(host.appId());
         String[] wanted = {"Salt Player for Windows", host.icon().toString()};
         for (int i = 0; i < VALUES.length; i++) {
@@ -119,10 +152,8 @@ final class ShellIdentityRegistration implements AutoCloseable {
         return menu.isApplied(state, host);
     }
 
-    private boolean repairApplied(HostApplication host) throws IOException {
-        if (!Files.exists(journal)) return false;
-        var state = new Properties();
-        try (var input = Files.newInputStream(journal)) { state.load(input); }
+    private boolean repairApplied(HostApplication host, Properties state) throws IOException {
+        if (state == null) return false;
         if (!"applied".equals(state.getProperty("phase")) || !host.appId().equals(state.getProperty("appId"))) return false;
         String[] wanted = {"Salt Player for Windows", host.icon().toString()};
         for (int i = 0; i < VALUES.length; i++) {
@@ -141,10 +172,11 @@ final class ShellIdentityRegistration implements AutoCloseable {
     }
 
     private boolean restore() throws IOException {
-        if (!Files.exists(journal)) return false;
-        var state = new Properties();
-        try (var input = Files.newInputStream(journal)) { state.load(input); }
-        if (!Boolean.parseBoolean(state.getProperty("active"))) return false;
+        return restore(readJournal());
+    }
+
+    private boolean restore(Properties state) throws IOException {
+        if (state == null) return false;
         var registry = new UserIdentityRegistry(state.getProperty("appId"));
         for (String name : VALUES) {
             var expected = UserIdentityRegistry.Value.decode(state.getProperty(name + ".after"));

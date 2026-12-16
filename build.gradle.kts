@@ -91,3 +91,12 @@ tasks.register<Zip>("plugin") {
         }
     }
 }
+
+tasks.register<JavaExec>("identityCheck") {
+    group = "verification"
+    description = "Measure Windows identity transactions using a temporary shortcut and unique HKCU test identity."
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("io.github.gaboron.spwsmtcfix.IdentityChecks")
+    onlyIf { System.getProperty("os.name").startsWith("Windows") }
+}

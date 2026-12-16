@@ -5,7 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 
-/** Direct deletion is limited to plugin-created temporary files and verified empty directories. */
+/** Recycling is limited to plugin-created temporary files and verified empty directories. */
 final class OwnedTemporaryFiles {
     static void delete(Path target, Path allowedParent) throws IOException {
         Path absolute = target.toAbsolutePath().normalize();
@@ -24,7 +24,9 @@ final class OwnedTemporaryFiles {
                 if (children.findAny().isPresent()) throw new IOException("保留非空目录：" + absolute);
             }
         }
-        Files.delete(absolute);
+        if (!java.awt.Desktop.getDesktop().moveToTrash(absolute.toFile())) {
+            throw new IOException("Cannot recycle " + absolute);
+        }
     }
     private OwnedTemporaryFiles() {}
 }

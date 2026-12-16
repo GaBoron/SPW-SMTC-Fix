@@ -79,8 +79,23 @@ final class WindowsShellLink implements AutoCloseable {
     }
 
     /** Read back the persisted property before publishing the shortcut to the Start menu. */
-    String readAppId(Path source) {
+    private void load(Path source) {
         try (var persist = link.query(IID_PERSIST)) { persist.call(5, new WString(source.toString()), 0); }
+    }
+
+    record Identity(String appId, boolean iconMatches, Destination destination) {}
+
+    Identity readIdentity(Path source, Path icon) {
+        load(source);
+        return new Identity(readAppId(), hasIcon(icon), readDestination());
+    }
+
+    String readAppId(Path source) {
+        load(source);
+        return readAppId();
+    }
+
+    private String readAppId() {
         try (var properties = link.query(IID_PROPERTIES);
              var variant = new Memory(Native.POINTER_SIZE == 8 ? 24 : 16)) {
             variant.clear();
@@ -96,7 +111,11 @@ final class WindowsShellLink implements AutoCloseable {
     }
 
     Destination readDestination(Path source) {
-        try (var persist = link.query(IID_PERSIST)) { persist.call(5, new WString(source.toString()), 0); }
+        load(source);
+        return readDestination();
+    }
+
+    private Destination readDestination() {
         char[] target = new char[32768];
         char[] arguments = new char[32768];
         link.call(3, target, target.length, Pointer.NULL, 0); // IShellLinkW.GetPath
@@ -106,8 +125,7 @@ final class WindowsShellLink implements AutoCloseable {
 
     record Destination(String target, String arguments) {}
 
-    boolean hasIcon(Path source, Path icon) {
-        try (var persist = link.query(IID_PERSIST)) { persist.call(5, new WString(source.toString()), 0); }
+    private boolean hasIcon(Path icon) {
         char[] path = new char[32768];
         var index = new IntByReference();
         link.call(16, path, path.length, index);

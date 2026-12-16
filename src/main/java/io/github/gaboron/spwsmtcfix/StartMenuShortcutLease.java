@@ -97,6 +97,30 @@ final class StartMenuShortcutLease {
         LOG.info("已将媒体会话身份绑定到唯一开始菜单入口：" + target);
     }
 
+    void validateBackup(Properties state) throws IOException {
+        String mode = state.getProperty("menu.mode");
+        if (mode == null) {
+            if (!state.containsKey("menu.path") && "false".equals(state.getProperty("shortcut.created"))) return;
+            if (state.containsKey("menu.path") || !state.containsKey("shortcut")) {
+                throw new IOException("Missing shortcut recovery data");
+            }
+            decode(state, "shortcut");
+            return;
+        }
+        Path target = checkedPath(state.getProperty("menu.path"));
+        if (decode(state, "menu.after").length == 0) throw new IOException("Empty shortcut image");
+        if ("created".equals(mode) && target.equals(fallback)) return;
+        if (!"bound".equals(mode) && !"converted".equals(mode)) throw new IOException("Invalid shortcut mode");
+        String filename = target.getFileName().toString();
+        Path expectedOriginal = "bound".equals(mode) ? target
+                : target.resolveSibling(filename.replaceFirst("(?i)[.]lnk$", ".url"));
+        if (!filename.toLowerCase(Locale.ROOT).endsWith(".lnk")
+                || !expectedOriginal.equals(Path.of(state.getProperty("menu.original.path")))
+                || decode(state, "menu.before").length == 0) {
+            throw new IOException("Invalid shortcut backup");
+        }
+    }
+
     void restore(Properties state) throws IOException {
         if (!state.containsKey("menu.mode")) { restoreLegacy(state); return; }
         String mode = state.getProperty("menu.mode");
@@ -192,9 +216,10 @@ final class StartMenuShortcutLease {
             if (Files.exists(original) || !matches(urlBackup, decode(state, "menu.before"))) return false;
         }
         try (var shell = new WindowsShellLink()) {
-            return shell.readAppId(target).equals(host.appId()) && shell.hasIcon(target, host.icon())
-                    && isPlayerExecutable(shell.readDestination(target), host)
-                    && (state.containsKey("menu.target") ? sameLauncher(state, shell.readDestination(target))
+            var identity = shell.readIdentity(target, host.icon());
+            return identity.appId().equals(host.appId()) && identity.iconMatches()
+                    && isPlayerExecutable(identity.destination(), host)
+                    && (state.containsKey("menu.target") ? sameLauncher(state, identity.destination())
                     : matches(target, decode(state, "menu.after")));
         } catch (RuntimeException error) { return false; }
     }
