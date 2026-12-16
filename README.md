@@ -12,17 +12,17 @@
 
 修复会调整该入口的应用身份和图标来源，已固定到任务栏的项目可能需要重新固定；不会修改歌曲和曲库。
 
-> **已知问题（0.1.0）：** 禁用或删除本插件时，SPW 仍会报错，需要重启椒盐后才能应用操作结果。本版本暂未修复此问题。其余功能已完成真实环境验收。
+> **已知问题** 禁用或删除本插件时，SPW 仍可能报错。请重启椒盐使操作生效。
 
 ## 安装
 
-1. 从 [GitHub Releases](https://github.com/GaBoron/SPW-SMTC-Fix/releases/latest) 下载 `spw-smtc-fix-0.1.0.spmod`，在椒盐的“设置 → 创意工坊”中导入并启用，不要解压。
+1. 从 [GitHub Releases](https://github.com/GaBoron/SPW-SMTC-Fix/releases/latest) 下载 `spw-smtc-fix-0.1.1.spmod`，在椒盐的“设置 → 创意工坊”中导入并启用，不要解压。
 2. 首次启用完成修复后，会弹窗提示“立即重启”或“稍后”，由你选择；插件不会自行重启。重启后播放一首歌即可。
 3. 打开 Windows 媒体控制面板，应显示 **Salt Player for Windows** 及椒盐原版应用图标。
 
 适配依据为 Steam 版 1.19.2、Workshop API dev23。仅在 Windows 的 Steam 渠道启用；微软商店版保持其原有包身份。
 
-从本地测试包更新时，请先**完全退出椒盐**，再将 `%APPDATA%\Salt Player for Windows\workshop\plugins` 中旧的 `spw-smtc-fix-0.1.0` 文件夹及同名 `.spmod` 文件移出该目录，留作备份；重复导入产生的 `-1` 等同插件副本也一并移出。重新启动椒盐后导入发布包，只保留一个副本。已加载的旧代码无法热替换。**保留 `%LOCALAPPDATA%\spw-smtc-fix`，其中包含恢复记录和原入口备份。**
+从旧版或本地测试包更新时，请先**完全退出椒盐**，再将 `%APPDATA%\Salt Player for Windows\workshop\plugins` 中旧的 `spw-smtc-fix-0.1.0` 文件夹及同名 `.spmod` 文件移出该目录，留作备份；重复导入产生的 `-1` 等同插件副本也一并移出。重新启动椒盐后导入发布包，只保留一个副本。已加载的旧代码无法热替换。**保留 `%LOCALAPPDATA%\spw-smtc-fix`，其中包含恢复记录和原入口备份。**
 
 ## 修复方式与撤回
 
