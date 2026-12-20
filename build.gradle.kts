@@ -1,9 +1,10 @@
 import java.util.zip.ZipFile
 
-plugins { java }
+plugins { kotlin("jvm") version "2.4.20" }
 group = "io.github.gaboron.spwsmtcfix"
 
 java { toolchain { languageVersion.set(JavaLanguageVersion.of(25)) } }
+kotlin.sourceSets.test { kotlin.setSrcDirs(listOf("test/kotlin")) }
 sourceSets.test {
     java.setSrcDirs(listOf("test/java"))
     resources.setSrcDirs(listOf("test/resources"))
@@ -44,14 +45,15 @@ tasks.check { dependsOn(confirmationCheck) }
 val cleanupIndexDirectory = layout.buildDirectory.dir("generated/cleanup-index")
 val cleanupClassIndex = tasks.register("cleanupClassIndex") {
     dependsOn(tasks.compileJava)
-    val compiled = layout.buildDirectory.dir("classes/java/main")
-    inputs.files(fileTree(compiled) { include("io/github/gaboron/spwsmtcfix/**/*.class") })
+    val compiled = sourceSets.main.get().output.classesDirs
+    inputs.files(compiled)
     val index = cleanupIndexDirectory.map { it.file("unload-cleanup-classes.txt") }
     outputs.file(index)
     doLast {
-        val root = compiled.get().asFile
-        val classes = fileTree(root) { include("io/github/gaboron/spwsmtcfix/**/*.class") }
-            .files.map { it.relativeTo(root).invariantSeparatorsPath.removeSuffix(".class").replace('/', '.') }.sorted()
+        val classes = compiled.files.flatMap { root ->
+            fileTree(root) { include("io/github/gaboron/spwsmtcfix/**/*.class") }
+                .files.map { it.relativeTo(root).invariantSeparatorsPath.removeSuffix(".class").replace('/', '.') }
+        }.sorted()
         check(classes.isNotEmpty())
         index.get().asFile.apply { parentFile.mkdirs(); writeText(classes.joinToString("\n", postfix = "\n"), Charsets.UTF_8) }
     }
@@ -92,7 +94,19 @@ tasks.register<Zip>("plugin") {
     }
 }
 
+val recoveryCheck = tasks.register<JavaExec>("recoveryCheck") {
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    group = "verification"
+    description = "Check Windows shortcut conflicts and recovery with an isolated identity"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("io.github.gaboron.spwsmtcfix.RecoveryChecksKt")
+    onlyIf { System.getProperty("os.name").startsWith("Windows") }
+}
+
 tasks.register<JavaExec>("identityCheck") {
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    dependsOn(recoveryCheck)
     group = "verification"
     description = "Measure Windows identity transactions using a temporary shortcut and unique HKCU test identity."
     dependsOn(tasks.testClasses)
