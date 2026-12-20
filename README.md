@@ -1,30 +1,25 @@
 # SPW SMTC Fix
 
+> [!CAUTION]
+> **独立插件已停止维护，SMTC 修复已并入 [Salt Enhancement](https://github.com/GaBoron/Salt-Enhancement#windows-媒体控制)。**
+>
+> 请勿同时启用两个插件的 SMTC 修复。此仓库及历史安装包仅供存档，后续更新和[问题反馈](https://github.com/GaBoron/Salt-Enhancement/issues)请前往新仓库。
+
+## 如何迁移
+
+1. 在椒盐的「设置 → 创意工坊」中停用 SPW SMTC Fix，完全退出并重新打开椒盐。若停用时出现报错，也请先重启椒盐。
+2. **保留 `%LOCALAPPDATA%\spw-smtc-fix`**。其中的恢复记录和快捷方式备份可供 Salt Enhancement 继续使用。
+3. 按[新插件的安装说明](https://github.com/GaBoron/Salt-Enhancement#安装)启用 Salt Enhancement，在插件配置的「Windows 媒体控制」中打开「修复 SMTC 应用名称和图标」。按提示重启后播放一首歌，检查媒体卡片。
+
+## 关于独立版
+
+SPW SMTC Fix 为 Steam 版 Salt Player for Windows 在 Windows 媒体控制中显示「未知应用」或缺少图标的问题提供非官方修复。微软商店版无需使用。原问题记录见 [Moriafly/SaltPlayerSource #1419](https://github.com/Moriafly/SaltPlayerSource/issues/1419)。
+
 <p align="center">
   <img src="assets/workshop-cover.jpg" width="640" height="640" alt="SPW SMTC Fix：修复前后应用名称和图标对比">
 </p>
 
-针对 Salt Player for Windows 在 Windows 系统媒体控制（SMTC）中显示“未知应用”、缺失应用图标的问题提供临时修复。歌曲标题、封面、播放状态和媒体按键仍由椒盐自身处理。
-
-**此问题仅限 Steam 版本，微软商店版正常，无需安装。** 问题记录见 [Moriafly/SaltPlayerSource #1419](https://github.com/Moriafly/SaltPlayerSource/issues/1419)。本插件是对此问题的**非官方临时修复，不代表官方修复结果**；官方修复该问题后，本仓库将归档。
-
-> **使用前请注意：** 由于 Windows 的应用身份识别限制，插件使用期间，开始菜单中至少需要存在一个 SPW 快捷方式。已有入口会复用并修复身份绑定，不重复增加可见图标。**如果介意这一点，请不要使用本插件。**
-
-修复会调整该入口的应用身份和图标来源，已固定到任务栏的项目可能需要重新固定；不会修改歌曲和曲库。
-
-> **已知问题** 禁用或删除本插件时，SPW 仍可能报错。请重启椒盐使操作生效。
-
-## 安装
-
-1. 从 [GitHub Releases](https://github.com/GaBoron/SPW-SMTC-Fix/releases/latest) 下载 `spw-smtc-fix-0.1.1.spmod`，在椒盐的“设置 → 创意工坊”中导入并启用，不要解压。
-2. 首次启用完成修复后，会弹窗提示“立即重启”或“稍后”，由你选择；插件不会自行重启。重启后播放一首歌即可。
-3. 打开 Windows 媒体控制面板，应显示 **Salt Player for Windows** 及椒盐原版应用图标。
-
-适配依据为 Steam 版 1.19.2、Workshop API dev23。仅在 Windows 的 Steam 渠道启用；微软商店版保持其原有包身份。
-
-从旧版或本地测试包更新时，请先**完全退出椒盐**，再将 `%APPDATA%\Salt Player for Windows\workshop\plugins` 中旧的 `spw-smtc-fix-0.1.0` 文件夹及同名 `.spmod` 文件移出该目录，留作备份；重复导入产生的 `-1` 等同插件副本也一并移出。重新启动椒盐后导入发布包，只保留一个副本。已加载的旧代码无法热替换。**保留 `%LOCALAPPDATA%\spw-smtc-fix`，其中包含恢复记录和原入口备份。**
-
-## 修复方式与撤回
+## 独立版的修复方式与撤回
 
 Steam 版的未打包媒体会话可能使用 `Salt Player for Windows.exe` 作为应用 ID，而开始菜单中的 Steam 链接使用 `steam://rungameid/3009140`，两者不能直接匹配。插件读取宿主显式应用 ID；没有显式 ID 时使用宿主可执行文件名，为这个 ID 补全：
 
@@ -37,15 +32,15 @@ Steam 版的未打包媒体会话可能使用 `Salt Player for Windows.exe` 作�
 
 **正常退出椒盐会保留修复。** 下次启动会复用完整的应用身份和快捷方式。若入口已被其他程序修改，插件会保留现有文件和恢复记录，请检查椒盐日志后再处理。
 
-在 Mod 管理中**禁用或删除插件**时，插件会尝试恢复原来的注册值和开始菜单入口，并直接删除插件自行创建的临时快捷方式与临时文件，不放入回收站；当前版本此流程仍会引发 SPW 报错，需要重启后应用结果。原有用户入口从备份恢复；如果启用期间其他程序修改了入口，插件会保留修改及恢复记录，不覆盖它们。
+在创意工坊中停用或删除独立插件时，插件会尝试恢复原注册值和开始菜单入口，并清理自行创建的临时快捷方式。任务栏上已固定的图标可能需要重新固定。
 
 强制退出后，请保留插件及 `%LOCALAPPDATA%\spw-smtc-fix` 中的恢复记录和原入口备份。下次启动会尝试恢复未完成的操作或缺失的入口。直接在文件管理器删除插件会跳过清理。
 
 如果开始菜单同一路径已有其他文件，插件会保留文件并在椒盐日志中报告失败。无法修复时请检查日志中的 `SPW SMTC Fix` 信息。
 
-## 构建
+## 构建存档源码
 
-需要 JDK 25，运行：
+存档源码使用 Workshop API dev23，面向 Steam 版 1.19.2。使用 JDK 25 构建独立版。
 
 ```powershell
 .\gradlew.bat build plugin --no-daemon
